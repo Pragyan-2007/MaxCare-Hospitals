@@ -1,0 +1,109 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net: Default Deny All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable, hardened security helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdminEmail() {
+      return isSignedIn() && (request.auth.token.email == "ravi70346@gmail.com" || request.auth.token.email == "ravipvt63470@gmail.com");
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // -------------------------------------------------------------------------
+    // Patients Profile Collection Security
+    // -------------------------------------------------------------------------
+    match /patients/{patientId} {
+      allow get: if (isOwner(patientId) || isAdminEmail()) && isValidId(patientId);
+      allow list: if isAdminEmail();
+      
+      // Strict creation verification to prevent profile spoofing & injection of excess fields.
+      allow create: if isOwner(patientId) && isValidId(patientId) 
+        && incoming().keys().hasAll(['id', 'name', 'email', 'phone', 'dob', 'bloodGroup', 'medicalRecordNumber'])
+        && incoming().keys().size() <= 9
+        && incoming().id == request.auth.uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && incoming().name is string && incoming().name.size() <= 100
+        && incoming().phone is string && incoming().phone.size() <= 30
+        && incoming().dob is string && incoming().dob.size() >= 8 && incoming().dob.size() <= 20
+        && incoming().bloodGroup is string && incoming().bloodGroup.size() <= 15
+        && incoming().medicalRecordNumber is string && incoming().medicalRecordNumber.size() <= 30;
+
+      allow update: if (isOwner(patientId) || isAdminEmail()) && isValidId(patientId)
+        && (isAdminEmail() || (
+          incoming().id == request.auth.uid
+          && incoming().email == existing().email
+          && incoming().medicalRecordNumber == existing().medicalRecordNumber
+          && incoming().diff(existing()).affectedKeys().hasAny(['name', 'phone', 'dob', 'bloodGroup', 'address', 'avatarUrl'])
+        ));
+    }
+
+    // -------------------------------------------------------------------------
+    // Schedulers / Appointments Collection Security
+    // -------------------------------------------------------------------------
+    match /appointments/{appointmentId} {
+      // Secure list query enforcer to prevent general collection crawling
+      allow list: if isSignedIn() && (
+        resource.data.patientId == request.auth.uid || 
+        resource.data.patientEmail.lower() == request.auth.token.email.lower() ||
+        isAdminEmail()
+      );
+
+      allow get: if isSignedIn() && isValidId(appointmentId) && (
+        existing().patientId == request.auth.uid || 
+        existing().patientEmail.lower() == request.auth.token.email.lower() ||
+        isAdminEmail()
+      );
+
+      // Protect against creating fake bookings for other users
+      allow create: if isSignedIn() && isValidId(appointmentId) && (
+        isAdminEmail() || (
+          incoming().patientId == request.auth.uid
+          && incoming().patientEmail.lower() == request.auth.token.email.lower()
+          && incoming().keys().hasAll(['id', 'patientId', 'patientName', 'patientEmail', 'patientPhone', 'patientDob', 'departmentId', 'doctorId', 'date', 'timeSlot', 'status', 'createdAt'])
+          && incoming().keys().size() <= 13
+          && incoming().status == 'Confirmed'
+          && incoming().patientName is string && incoming().patientName.size() <= 100
+          && incoming().patientPhone is string && incoming().patientPhone.size() <= 30
+          && incoming().patientDob is string && incoming().patientDob.size() >= 8 && incoming().patientDob.size() <= 20
+          && incoming().departmentId is string && incoming().departmentId.size() <= 50
+          && incoming().doctorId is string && incoming().doctorId.size() <= 50
+          && incoming().date is string && incoming().date.size() >= 8 && incoming().date.size() <= 20
+          && incoming().timeSlot is string && incoming().timeSlot.size() <= 20
+        )
+      );
+
+      // Allow users to exclusively cancel (not mutate clinical fields), or admin modifying anywhere
+      allow update: if isSignedIn() && isValidId(appointmentId) && (
+        isAdminEmail() || (
+          existing().patientId == request.auth.uid
+          && incoming().patientId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          && incoming().status == 'Cancelled'
+        )
+      );
+    }
+  }
+}

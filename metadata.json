@@ -1,0 +1,6 @@
+{
+  "name": "MaxCare Hospitals",
+  "description": "A modern and clean hospital website featuring interactive pages, search, appointment booking, and a secure patient portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
